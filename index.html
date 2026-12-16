@@ -67,7 +67,7 @@ progress{width:100%;height:8px}
     <div class="sub" style="margin-bottom:10px">ここに入れた内容は、この端末の中にだけ保存されます。</div>
     <label class="f">共有サーバーのURL（/exec で終わるもの）<input id="cUrl" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label class="f">合言葉<input id="cPw" type="password" autocomplete="off"></label>
-    <label class="f">Google ドライブ API キー（端末に保存するのに必要。無くてもネット再生は試せます）<input id="cKey" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label class="f">Google ドライブ API キー（曲の再生と、端末への保存に必要です）<input id="cKey" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <div class="row"><button class="acc" id="cSave">保存して読み込む</button><button id="cLink">設定リンクをコピー</button></div>
     <div class="sub" style="margin-top:8px">「設定リンクをコピー」は、URLとAPIキーだけを入れたリンクを作ります（合言葉は入りません）。PCで作ってiPhoneに送ると、入力の手間が省けます。</div>
   </div>
@@ -122,7 +122,7 @@ progress{width:100%;height:8px}
 
 <script>
 'use strict';
-const VERSION = 'v0.1';
+const VERSION = 'v0.2';
 const $ = s => document.querySelector(s);
 const audio = $('#audio');
 
@@ -238,7 +238,9 @@ async function refreshSaved() {
 }
 const isSaved = f => f && savedSet.has(audioKey(f));
 function apiUrl(f) { return 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f.split('|')[0]) + '?alt=media&key=' + encodeURIComponent(cfg.key || ''); }
-function streamUrl(f) { const [id, rk] = f.split('|'); return 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(id) + (rk ? '&resourcekey=' + encodeURIComponent(rk) : ''); }
+// ネット再生のリンク。drive.google.com/uc（ダウンロード用のリンク）は、ブラウザの音声再生からの読み込みを 403 で断るため使えない。
+// ドライブAPI（APIキー付き）なら再生できる。リソースキーが要る古い公開リンクのファイルは、<audio> ではヘッダーを付けられないので再生できない
+function streamUrl(f) { return cfg.key && !f.includes('|') ? apiUrl(f) : null; }
 async function download(f, signal) {
   const [id, rk] = f.split('|');
   const r = await fetch(apiUrl(f), {signal, headers: rk ? {'X-Goog-Drive-Resource-Keys': id + '/' + rk} : {}});
@@ -352,6 +354,10 @@ async function playAt(i, user) {
     catch (e) { log('保存した曲を読めません。ネットから再生します', e); }
   }
   if (!src) { src = streamUrl(f); how = 'ネット'; }
+  if (!src) {
+    const why = cfg.key ? 'このファイルは古い公開リンクのため、ネットからは再生できません（端末に保存すれば再生できます）' : 'ネットから再生するには、設定で Google ドライブ API キーを入れてください';
+    log(`${i + 1}曲目「${ti.title}」を再生できません：${why}`); updateNow(); $('#gapMsg').textContent = '再生できません'; alert(why); return;
+  }
   if (gain) { gain.gain.cancelScheduledValues(0); gain.gain.value = 1; }
   audio.src = src;
   log(`${i + 1}曲目「${ti.title}」を${how}から再生（${user ? '操作' : '自動'}・${document.visibilityState === 'visible' ? '画面表示中' : '画面が裏'}）`);
