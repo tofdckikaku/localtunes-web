@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LocalTunes 例会（検証版）</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LocalTunes">
+<meta name="theme-color" content="#121212">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root{--bg:#121212;--card:#1e1e1e;--line:#2c2c2c;--text:#eee;--sub:#9a9a9a;--acc:#1db954;--ng:#ff6b6b;--warn:#f0b429}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Segoe UI",sans-serif}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 190px) env(safe-area-inset-left)}
+header{display:flex;align-items:center;gap:8px;padding:12px 16px;position:sticky;top:0;background:var(--bg);z-index:5;border-bottom:1px solid var(--line)}
+header h1{font-size:18px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button{font:inherit;color:var(--text);background:#2a2a2a;border:0;border-radius:10px;padding:10px 14px;cursor:pointer}
+button.acc{background:var(--acc);color:#000;font-weight:700}
+button:disabled{opacity:.4}
+.icon{background:none;padding:8px 10px;font-size:20px}
+section{padding:12px 16px}
+.card{background:var(--card);border-radius:12px;padding:14px;margin-bottom:12px}
+label.f{display:block;margin-bottom:10px;font-size:13px;color:var(--sub)}
+label.f input{display:block;width:100%;margin-top:4px;font:inherit;font-size:16px;color:var(--text);background:#111;border:1px solid var(--line);border-radius:8px;padding:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.sub{color:var(--sub);font-size:13px}
+.ok{color:var(--acc)}.ng{color:var(--ng)}.warn{color:var(--warn)}
+.list{list-style:none;margin:0;padding:0}
+.list li{display:flex;align-items:center;gap:10px;padding:12px 4px;border-bottom:1px solid var(--line)}
+.list li .n{width:28px;text-align:right;color:var(--sub);font-size:13px;flex:none}
+.list li .t{flex:1;min-width:0}
+.list li .t b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list li .t span{display:block;color:var(--sub);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list li .st{flex:none;font-size:13px}
+.list li.cur{background:#1db95422}
+.list li.pl{cursor:pointer}
+#player{position:fixed;left:0;right:0;bottom:0;background:#181818;border-top:1px solid var(--line);padding:10px 16px calc(env(safe-area-inset-bottom) + 10px);z-index:10}
+#np{font-size:20px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#npSub,#nextT{color:var(--sub);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bar{height:6px;background:#333;border-radius:3px;margin:8px 0;position:relative;overflow:hidden}
+#bar i{position:absolute;left:0;top:0;bottom:0;background:var(--acc);width:0}
+#time{display:flex;justify-content:space-between;color:var(--sub);font-size:12px;font-variant-numeric:tabular-nums}
+#ctl{display:flex;justify-content:space-around;align-items:center;margin-top:6px}
+#ctl button{font-size:26px;background:none;padding:6px 14px}
+#ctl #pp{font-size:30px;background:var(--acc);color:#000;border-radius:50%;width:60px;height:60px;padding:0}
+#gapMsg{color:var(--warn);font-size:13px;min-height:1em}
+#log{font:12px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;background:#0b0b0b;border-radius:8px;padding:8px;max-height:50vh;overflow:auto}
+.hidden{display:none!important}
+progress{width:100%;height:8px}
+</style>
+</head>
+<body>
+<header>
+  <button class="icon hidden" id="back" aria-label="戻る">‹</button>
+  <h1 id="title">LocalTunes 例会（検証版）</h1>
+  <button class="icon" id="toLog" aria-label="動作ログ">🧾</button>
+  <button class="icon" id="toCfg" aria-label="設定">⚙</button>
+</header>
+
+<!-- 設定 -->
+<section id="vCfg" class="hidden">
+  <div class="card">
+    <div class="sub" style="margin-bottom:10px">ここに入れた内容は、この端末の中にだけ保存されます。</div>
+    <label class="f">共有サーバーのURL（/exec で終わるもの）<input id="cUrl" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label class="f">合言葉<input id="cPw" type="password" autocomplete="off"></label>
+    <label class="f">Google ドライブ API キー（端末に保存するのに必要。無くてもネット再生は試せます）<input id="cKey" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <div class="row"><button class="acc" id="cSave">保存して読み込む</button><button id="cLink">設定リンクをコピー</button></div>
+    <div class="sub" style="margin-top:8px">「設定リンクをコピー」は、URLとAPIキーだけを入れたリンクを作ります（合言葉は入りません）。PCで作ってiPhoneに送ると、入力の手間が省けます。</div>
+  </div>
+  <div class="card">
+    <b>端末の保存領域</b>
+    <div id="stor" class="sub">確認中…</div>
+    <div class="row" style="margin-top:8px"><button id="persist">消されにくい保存を申請</button><button id="clearAudio">保存した曲をすべて消す</button></div>
+  </div>
+  <div class="card">
+    <b>試験用の切り替え</b>
+    <label class="row" style="margin-top:8px"><input type="checkbox" id="optStream"> 保存済みの曲もネットから再生する</label>
+    <label class="row" style="margin-top:8px"><input type="checkbox" id="optFade"> フェードアウトを使う（Web Audio。次に「例会を始める」を押したときから）</label>
+    <label class="row" style="margin-top:8px"><input type="checkbox" id="optWake" checked> 再生中は画面を消さない（Wake Lock）</label>
+  </div>
+</section>
+
+<!-- プレイリスト一覧 -->
+<section id="vHome" class="hidden">
+  <div id="homeMsg" class="sub"></div>
+  <ul class="list" id="pls"></ul>
+  <div class="row" style="margin-top:12px"><button id="reload">共有サーバーから読み直す</button></div>
+</section>
+
+<!-- プレイリストの中身 -->
+<section id="vPl" class="hidden">
+  <div class="card">
+    <div id="plInfo" class="sub"></div>
+    <div id="plWarn" class="warn" style="margin-top:6px"></div>
+    <progress id="dlProg" class="hidden" max="1" value="0"></progress>
+    <div class="row" style="margin-top:10px"><button class="acc" id="start">▶ 例会を始める</button><button id="dl">端末に保存</button><button id="dlStop" class="hidden">中止</button></div>
+  </div>
+  <ul class="list" id="tracks"></ul>
+</section>
+
+<!-- 動作ログ -->
+<section id="vLog" class="hidden">
+  <div class="row" style="margin-bottom:8px"><button id="logCopy">ログをコピー</button><button id="logClear">ログを消す</button></div>
+  <div class="sub" id="env" style="margin-bottom:8px"></div>
+  <div id="log"></div>
+</section>
+
+<div id="player" class="hidden">
+  <div id="np">—</div>
+  <div id="npSub"></div>
+  <div id="bar"><i></i></div>
+  <div id="time"><span id="tCur">0:00</span><span id="gapMsg"></span><span id="tDur">0:00</span></div>
+  <div id="nextT"></div>
+  <div id="ctl"><button id="prev" aria-label="前の曲">⏮</button><button id="pp" aria-label="再生/一時停止">▶</button><button id="next" aria-label="次の曲">⏭</button><button id="fade" aria-label="フェードアウトして止める" class="hidden">🔉</button></div>
+</div>
+
+<audio id="audio" preload="auto" playsinline></audio>
+
+<script>
+'use strict';
+const VERSION = 'v0.1';
+const $ = s => document.querySelector(s);
+const audio = $('#audio');
+
+/* ---------- 動作ログ ---------- */
+const logLines = [];
+function log(...a) {
+  const d = new Date(), ts = d.toTimeString().slice(0, 8) + '.' + String(d.getMilliseconds()).padStart(3, '0');
+  const line = ts + ' ' + a.map(x => typeof x === 'string' ? x : (x && x.message) || JSON.stringify(x)).join(' ');
+  logLines.push(line); if (logLines.length > 1500) logLines.shift();
+  try { localStorage.setItem('lt.log', logLines.slice(-300).join('\n')); } catch {}
+  if (!$('#vLog').classList.contains('hidden')) renderLog();
+}
+function renderLog() { const el = $('#log'); el.textContent = logLines.join('\n'); el.scrollTop = el.scrollHeight; }
+window.addEventListener('error', e => log('[エラー]', e.message, (e.filename || '').split('/').pop() + ':' + e.lineno));
+window.addEventListener('unhandledrejection', e => log('[エラー]', e.reason));
+{ const prev = localStorage.getItem('lt.log'); if (prev) logLines.push('--- 前回のログ ---', ...prev.split('\n'), '--- ここから今回 ---'); }
+
+/* ---------- 設定 ---------- */
+const cfg = JSON.parse(localStorage.getItem('lt.cfg') || '{}');
+const opt = Object.assign({stream: false, fade: false, wake: true}, JSON.parse(localStorage.getItem('lt.opt') || '{}'));
+function saveCfg() { localStorage.setItem('lt.cfg', JSON.stringify(cfg)); }
+function saveOpt() { localStorage.setItem('lt.opt', JSON.stringify(opt)); }
+// 設定リンク：#cfg=… （URLの # 以降はサーバーに送られない）
+(() => {
+  const m = location.hash.match(/cfg=([^&]+)/); if (!m) return;
+  try {
+    const v = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
+    if (v.url) cfg.url = v.url; if (v.key) cfg.key = v.key; saveCfg(); log('設定リンクから共有サーバーURLとAPIキーを読み込みました');
+  } catch (e) { log('設定リンクを読めませんでした', e); }
+  history.replaceState(null, '', location.pathname);
+})();
+
+/* ---------- 画面の切り替え ---------- */
+let view = 'home', curPl = null;
+function show(v) {
+  view = v;
+  for (const id of ['vCfg', 'vHome', 'vPl', 'vLog']) $('#' + id).classList.toggle('hidden', id !== 'v' + v[0].toUpperCase() + v.slice(1));
+  $('#back').classList.toggle('hidden', v === 'home');
+  $('#title').textContent = v === 'pl' && curPl ? curPl.name : v === 'cfg' ? '設定' : v === 'log' ? '動作ログ' : 'LocalTunes 例会（検証版）';
+  if (v === 'log') renderLog();
+  if (v === 'cfg') { $('#cUrl').value = cfg.url || ''; $('#cPw').value = cfg.password || ''; $('#cKey').value = cfg.key || ''; showStorage(); }
+  window.scrollTo(0, 0);
+}
+$('#back').onclick = () => show(view === 'pl' ? 'home' : curPl && view !== 'cfg' ? 'pl' : 'home');
+$('#toCfg').onclick = () => show('cfg');
+$('#toLog').onclick = () => show('log');
+
+/* ---------- 共有サーバー ---------- */
+async function api(body) {
+  let r;
+  // Content-Type を付けない（text/plain）のは、Apps Script が事前確認（プリフライト）に対応していないため
+  try { r = await fetch(cfg.url, {method: 'POST', body: JSON.stringify({...body, password: cfg.password})}); }
+  catch (e) { throw new Error('共有サーバーにつながりません（' + e.message + '）'); }
+  let d; try { d = await r.json(); } catch { throw new Error('共有サーバーの応答が正しくありません'); }
+  if (d.error === 'password') throw new Error('合言葉が違います');
+  if (d.error) throw new Error('共有サーバーのエラー: ' + d.error);
+  return d;
+}
+async function unpack(t) {
+  const bytes = Uint8Array.from(atob(t), c => c.charCodeAt(0));
+  const d = JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+  if (d.format !== 1 || !Array.isArray(d.pl)) throw new Error('共有データの形式が違います');
+  return d;
+}
+
+/* ---------- データ（プレイリストとドライブの音源一覧） ---------- */
+let data = JSON.parse(localStorage.getItem('lt.data') || 'null'); // {pl:[{id,name,gap,tracks:[{folder,path,title,artist}]}], cloud:{root,files,meta}, at}
+const fv = x => Array.isArray(x) ? x[0] : x, fsz = x => Array.isArray(x) ? +x[1] || 0 : 0;
+const baseName = p => p.split('/').pop().normalize('NFC').toLowerCase();
+let byName = null;
+function driveFile(ref) { // PCでの場所 → ドライブのファイル（"ID" か "ID|リソースキー"）。sync.js の cloudMatch と同じ考え方
+  const c = data && data.cloud; if (!c || ref.folder !== c.root) return null;
+  const m = c.meta && c.meta[ref.path]; if (m && m[4]) return m[4];
+  const x = c.files[ref.path]; if (x) return fv(x);
+  if (!byName) { byName = new Map(); for (const p of Object.keys(c.files)) { const k = baseName(p); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(p); } }
+  const cand = byName.get(baseName(ref.path)) || [];
+  return cand.length === 1 ? fv(c.files[cand[0]]) : null;
+}
+function trackInfo(ref) {
+  const c = data && data.cloud, m = c && c.meta && c.meta[ref.path];
+  const name = ref.path.split('/').pop().replace(/\.[^.]+$/, '');
+  return {title: ref.title || (m && m[0]) || name, artist: ref.artist || (m && m[1]) || '', dur: m ? +m[3] || 0 : 0};
+}
+async function loadAll() {
+  if (!cfg.url || !cfg.password) { show('cfg'); return; }
+  $('#homeMsg').textContent = '共有サーバーから読み込み中…'; log('共有サーバーから読み込み開始');
+  const t0 = performance.now();
+  try {
+    const [g, m] = await Promise.all([api({action: 'get', sid: '', have: -1}), api({action: 'media', have: ''})]);
+    const d = g.data ? await unpack(g.data) : {pl: []};
+    data = {at: Date.now(), pl: d.pl.map(p => ({id: p.id, name: p.name, gap: +p.gap || 0, memo: p.memo || '', tracks: p.tracks})),
+      cloud: m.ver ? {root: m.root, files: m.files || {}, meta: m.meta || {}} : null};
+    byName = null;
+    try { localStorage.setItem('lt.data', JSON.stringify(data)); } catch (e) { log('一覧をこの端末に保存できませんでした（オフラインでは前回の一覧を使えません）', e); }
+    log(`読み込み完了 ${Math.round(performance.now() - t0)}ms：プレイリスト${data.pl.length}件、ドライブの曲${data.cloud ? Object.keys(data.cloud.files).length : 0}曲`);
+  } catch (e) {
+    log('読み込み失敗', e);
+    $('#homeMsg').innerHTML = `<span class="ng">${esc(e.message)}</span>` + (data ? '<br>前回読み込んだ一覧を表示しています。' : '');
+    renderHome(true); return;
+  }
+  renderHome();
+}
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const fmt = s => !isFinite(s) || s < 0 ? '0:00' : Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+/* ---------- 端末に保存（Cache API） ---------- */
+const CACHE = 'lt-audio-v1';
+const audioKey = f => new URL('./_audio/' + encodeURIComponent(f.split('|')[0]), location.href).href;
+let savedSet = new Set();
+async function refreshSaved() {
+  try { const c = await caches.open(CACHE); savedSet = new Set((await c.keys()).map(r => r.url)); }
+  catch (e) { log('保存領域を読めません', e); savedSet = new Set(); }
+}
+const isSaved = f => f && savedSet.has(audioKey(f));
+function apiUrl(f) { return 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f.split('|')[0]) + '?alt=media&key=' + encodeURIComponent(cfg.key || ''); }
+function streamUrl(f) { const [id, rk] = f.split('|'); return 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(id) + (rk ? '&resourcekey=' + encodeURIComponent(rk) : ''); }
+async function download(f, signal) {
+  const [id, rk] = f.split('|');
+  const r = await fetch(apiUrl(f), {signal, headers: rk ? {'X-Goog-Drive-Resource-Keys': id + '/' + rk} : {}});
+  if (!r.ok) {
+    let msg = r.status + ''; try { const j = await r.json(); msg += ' ' + (j.error && j.error.message || ''); } catch {}
+    throw new Error('ドライブAPI ' + msg);
+  }
+  const blob = await r.blob();
+  const c = await caches.open(CACHE);
+  await c.put(audioKey(f), new Response(blob, {headers: {'Content-Type': blob.type || 'audio/mpeg', 'Content-Length': String(blob.size)}}));
+  savedSet.add(audioKey(f));
+  return blob.size;
+}
+async function showStorage() {
+  const el = $('#stor');
+  try {
+    const e = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
+    const p = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : null;
+    await refreshSaved();
+    el.innerHTML = (e ? `使用 ${(e.usage / 1048576).toFixed(1)}MB ／ 上限の目安 ${(e.quota / 1073741824).toFixed(1)}GB<br>` : '容量の確認には未対応<br>') +
+      `保存した曲 ${savedSet.size}曲 ・ 消されにくい保存：${p === null ? '未対応' : p ? '<span class="ok">許可済み</span>' : '<span class="warn">未許可</span>'}` +
+      `<br>ホーム画面から起動：${standalone() ? '<span class="ok">はい</span>' : '<span class="warn">いいえ（Safariで「共有 → ホーム画面に追加」してから使ってください）</span>'}`;
+  } catch (er) { el.textContent = '確認できません: ' + er.message; }
+}
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+$('#persist').onclick = async () => {
+  if (!navigator.storage || !navigator.storage.persist) return log('消されにくい保存：未対応');
+  const r = await navigator.storage.persist(); log('消されにくい保存の申請結果：', r ? '許可' : '不許可'); showStorage();
+};
+$('#clearAudio').onclick = async () => { if (!confirm('この端末に保存した曲をすべて消しますか？')) return; await caches.delete(CACHE); log('保存した曲をすべて消しました'); showStorage(); if (curPl) renderPl(); };
+
+/* ---------- 一覧の表示 ---------- */
+function renderHome(keepMsg) {
+  if (!keepMsg) $('#homeMsg').textContent = data ? `読み込み：${new Date(data.at).toLocaleString('ja-JP')}　共有中のプレイリスト ${data.pl.length}件` : '';
+  $('#pls').innerHTML = (data ? data.pl : []).map((p, i) => {
+    const n = p.tracks.length, onDrive = p.tracks.filter(t => driveFile(t)).length, saved = p.tracks.filter(t => isSaved(driveFile(t))).length;
+    return `<li class="pl" data-i="${i}"><div class="t"><b>${esc(p.name)}</b><span>${n}曲 ・ 端末に保存 ${saved}/${onDrive}${onDrive < n ? ` ・ <span class="warn">ドライブに無い ${n - onDrive}曲</span>` : ''}</span></div><div class="st">›</div></li>`;
+  }).join('');
+}
+$('#pls').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li) return; curPl = data.pl[+li.dataset.i]; show('pl'); renderPl(); };
+$('#reload').onclick = loadAll;
+
+function renderPl() {
+  const p = curPl, n = p.tracks.length;
+  const files = p.tracks.map(driveFile), onDrive = files.filter(Boolean).length, saved = files.filter(isSaved).length;
+  $('#plInfo').innerHTML = `${n}曲 ・ 曲間 ${p.gap}秒 ・ 端末に保存 ${saved}/${onDrive}` + (saved === onDrive && onDrive ? ' <span class="ok">✓ オフラインで再生できます</span>' : '');
+  $('#plWarn').textContent = onDrive < n ? `ドライブで見つからない曲が ${n - onDrive}曲あります（スマホでは再生できず、飛ばします）` : '';
+  $('#tracks').innerHTML = p.tracks.map((t, i) => {
+    const f = files[i], ti = trackInfo(t), st = !f ? '<span class="ng">✕ ドライブに無い</span>' : isSaved(f) ? '<span class="ok">✓</span>' : '<span class="sub">☁</span>';
+    return `<li data-i="${i}" class="${queue && queue.pl === p && queue.i === i ? 'cur' : ''}"><div class="n">${i + 1}</div><div class="t"><b>${esc(ti.title)}</b><span>${esc(ti.artist)}${ti.dur ? ' ・ ' + fmt(ti.dur) : ''}</span></div><div class="st">${st}</div></li>`;
+  }).join('');
+}
+$('#tracks').ondblclick = null;
+$('#tracks').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li) return; if (confirm(`${+li.dataset.i + 1}曲目から再生しますか？`)) startQueue(curPl, +li.dataset.i); };
+
+let dlAbort = null;
+$('#dl').onclick = async () => {
+  if (!cfg.key) { alert('端末に保存するには、設定で Google ドライブ API キーを入れてください'); return show('cfg'); }
+  const p = curPl, todo = [...new Set(p.tracks.map(driveFile).filter(f => f && !isSaved(f)))];
+  if (!todo.length) return log('保存する曲はありません（すべて保存済み）');
+  dlAbort = new AbortController(); $('#dl').disabled = true; $('#dlStop').classList.remove('hidden');
+  const prog = $('#dlProg'); prog.classList.remove('hidden'); prog.max = todo.length; prog.value = 0;
+  log(`「${p.name}」の ${todo.length}曲を保存開始`);
+  let ok = 0, ng = 0, bytes = 0; const t0 = performance.now();
+  for (const f of todo) {
+    if (dlAbort.signal.aborted) break;
+    try { bytes += await download(f, dlAbort.signal); ok++; }
+    catch (e) { if (e.name === 'AbortError') break; ng++; log('保存失敗', f.split('|')[0], e); }
+    prog.value = ok + ng; renderPl();
+  }
+  const sec = (performance.now() - t0) / 1000;
+  log(`保存終了：成功 ${ok}曲・失敗 ${ng}曲・${(bytes / 1048576).toFixed(1)}MB・${sec.toFixed(0)}秒`);
+  dlAbort = null; $('#dl').disabled = false; $('#dlStop').classList.add('hidden'); prog.classList.add('hidden'); renderPl();
+};
+$('#dlStop').onclick = () => dlAbort && dlAbort.abort();
+
+/* ---------- 再生 ---------- */
+let queue = null; // {pl, i}
+let gapTimer = null, gapEnd = 0, objUrl = null, wakeLock = null;
+let actx = null, gain = null;
+$('#start').onclick = () => startQueue(curPl, 0);
+function startQueue(p, i) {
+  if (opt.fade && !actx) setupFade();
+  if (navigator.audioSession) { try { navigator.audioSession.type = 'playback'; } catch {} }
+  queue = {pl: p, i: i - 1}; $('#player').classList.remove('hidden');
+  log(`再生開始「${p.name}」${i + 1}曲目から（曲間 ${p.gap}秒、${opt.stream ? 'ネット再生を優先' : '保存済みは端末から'}、フェード${actx ? 'あり' : 'なし'}）`);
+  next(true);
+}
+function setupFade() {
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = actx.createMediaElementSource(audio); gain = actx.createGain(); src.connect(gain).connect(actx.destination);
+    $('#fade').classList.remove('hidden'); log('Web Audio を使う状態にしました（フェードアウトが使えます）');
+  } catch (e) { log('Web Audio を準備できません', e); actx = null; }
+}
+function nextPlayable(from, dir) {
+  const t = queue.pl.tracks;
+  for (let i = from; i >= 0 && i < t.length; i += dir) if (driveFile(t[i])) return i;
+  return -1;
+}
+async function next(user) { clearGap(); const i = nextPlayable(queue.i + 1, 1); if (i < 0) return endQueue(); await playAt(i, user); }
+async function prev() { clearGap(); if (audio.currentTime > 3) { audio.currentTime = 0; return; } const i = nextPlayable(queue.i - 1, -1); if (i >= 0) await playAt(i, true); }
+function endQueue() { log('プレイリストの最後まで再生しました'); audio.pause(); queue.i = queue.pl.tracks.length; updateNow(); releaseWake(); }
+async function playAt(i, user) {
+  queue.i = i;
+  const ref = queue.pl.tracks[i], f = driveFile(ref), ti = trackInfo(ref);
+  if (objUrl) { URL.revokeObjectURL(objUrl); objUrl = null; }
+  let src, how;
+  if (!opt.stream && isSaved(f)) {
+    try { const r = await (await caches.open(CACHE)).match(audioKey(f)); objUrl = URL.createObjectURL(await r.blob()); src = objUrl; how = '端末'; }
+    catch (e) { log('保存した曲を読めません。ネットから再生します', e); }
+  }
+  if (!src) { src = streamUrl(f); how = 'ネット'; }
+  if (gain) { gain.gain.cancelScheduledValues(0); gain.gain.value = 1; }
+  audio.src = src;
+  log(`${i + 1}曲目「${ti.title}」を${how}から再生（${user ? '操作' : '自動'}・${document.visibilityState === 'visible' ? '画面表示中' : '画面が裏'}）`);
+  updateNow(); setMeta(ti);
+  try { if (actx && actx.state !== 'running') await actx.resume(); await audio.play(); }
+  catch (e) { log('再生できません', e.name, e.message); $('#pp').textContent = '▶'; }
+  requestWake();
+  if (view === 'pl' && curPl === queue.pl) renderPl();
+}
+function updateNow() {
+  const t = queue.pl.tracks, cur = t[queue.i], ni = nextPlayable(queue.i + 1, 1);
+  $('#np').textContent = cur ? `${queue.i + 1}. ${trackInfo(cur).title}` : '— 終わり —';
+  $('#npSub').textContent = cur ? trackInfo(cur).artist : queue.pl.name;
+  $('#nextT').textContent = ni >= 0 ? `次：${ni + 1}. ${trackInfo(t[ni]).title}` : cur ? '次：（最後の曲です）' : '';
+}
+function setMeta(ti) {
+  if (!('mediaSession' in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({title: ti.title, artist: ti.artist, album: queue.pl.name});
+}
+if ('mediaSession' in navigator) {
+  const ms = navigator.mediaSession, h = (a, f) => { try { ms.setActionHandler(a, f); } catch {} };
+  h('play', () => togglePlay(true)); h('pause', () => togglePlay(false)); h('nexttrack', () => queue && next(true)); h('previoustrack', () => queue && prev());
+}
+function togglePlay(want) {
+  if (!queue) return;
+  if (gapTimer) { log('曲間の途中で再生を押したので、すぐ次の曲へ'); return next(true); }
+  if (queue.i >= queue.pl.tracks.length) return startQueue(queue.pl, 0);
+  if (want === undefined) want = audio.paused;
+  if (want) { if (actx) actx.resume(); audio.play().catch(e => log('再生できません', e.name, e.message)); } else audio.pause();
+}
+$('#pp').onclick = () => togglePlay();
+$('#next').onclick = () => queue && next(true);
+$('#prev').onclick = () => queue && prev();
+$('#fade').onclick = () => {
+  if (!gain || audio.paused) return;
+  const t = actx.currentTime; gain.gain.cancelScheduledValues(t); gain.gain.setValueAtTime(gain.gain.value, t); gain.gain.linearRampToValueAtTime(0, t + 5);
+  log('フェードアウト開始（5秒）'); setTimeout(() => { audio.pause(); log('フェードアウト終了・一時停止'); }, 5100);
+};
+
+audio.addEventListener('play', () => { $('#pp').textContent = '⏸'; });
+audio.addEventListener('pause', () => { $('#pp').textContent = '▶'; });
+audio.addEventListener('timeupdate', () => {
+  const d = audio.duration; $('#tCur').textContent = fmt(audio.currentTime); $('#tDur').textContent = fmt(d);
+  $('#bar i').style.width = (d ? audio.currentTime / d * 100 : 0) + '%';
+});
+audio.addEventListener('error', () => { const e = audio.error; log('音声の読み込みエラー', e ? `code ${e.code} ${e.message || ''}` : ''); });
+audio.addEventListener('stalled', () => log('音声の読み込みが止まっています（stalled）'));
+audio.addEventListener('waiting', () => log('読み込み待ち（waiting）'));
+audio.addEventListener('ended', () => {
+  if (!queue) return;
+  const gap = queue.pl.gap;
+  log(`曲が終わりました（${document.visibilityState === 'visible' ? '画面表示中' : '画面が裏'}）。曲間 ${gap}秒`);
+  if (!gap) return next(false);
+  gapEnd = performance.now() + gap * 1000; const startedAt = Date.now();
+  gapTimer = setTimeout(() => {
+    const late = Date.now() - startedAt - gap * 1000;
+    log(`曲間が終わりました（予定より ${late}ms 遅れ）`); gapTimer = null; next(false);
+  }, gap * 1000);
+  tickGap();
+});
+function tickGap() { if (!gapTimer) { $('#gapMsg').textContent = ''; return; } $('#gapMsg').textContent = `曲間 ${Math.max(0, (gapEnd - performance.now()) / 1000).toFixed(1)}秒`; requestAnimationFrame(tickGap); }
+function clearGap() { if (gapTimer) { clearTimeout(gapTimer); gapTimer = null; } $('#gapMsg').textContent = ''; }
+
+/* ---------- 画面を消さない ---------- */
+async function requestWake() {
+  if (!opt.wake || wakeLock || document.visibilityState !== 'visible') return;
+  if (!('wakeLock' in navigator)) return log('Wake Lock：このiOSでは使えません（「設定 → 画面表示と明るさ → 自動ロック → なし」で代用）');
+  try { wakeLock = await navigator.wakeLock.request('screen'); log('Wake Lock：画面を消さない状態にしました'); wakeLock.addEventListener('release', () => { log('Wake Lock が解除されました'); wakeLock = null; }); }
+  catch (e) { log('Wake Lock を使えません', e.name, e.message); }
+}
+function releaseWake() { if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; } }
+document.addEventListener('visibilitychange', () => {
+  log('画面の状態：', document.visibilityState === 'visible' ? '表示' : '裏に回った / ロック');
+  if (document.visibilityState === 'visible' && queue && !audio.paused) requestWake();
+});
+
+/* ---------- 設定画面 ---------- */
+$('#cSave').onclick = () => {
+  cfg.url = $('#cUrl').value.trim(); cfg.password = $('#cPw').value; cfg.key = $('#cKey').value.trim(); saveCfg();
+  log('設定を保存しました'); show('home'); loadAll();
+};
+$('#cLink').onclick = async () => {
+  const v = btoa(unescape(encodeURIComponent(JSON.stringify({url: $('#cUrl').value.trim(), key: $('#cKey').value.trim()}))));
+  const link = location.origin + location.pathname + '#cfg=' + encodeURIComponent(v);
+  try { await navigator.clipboard.writeText(link); alert('設定リンクをコピーしました（合言葉は入っていません）'); } catch { prompt('このリンクをコピーしてください', link); }
+};
+for (const [id, k] of [['#optStream', 'stream'], ['#optFade', 'fade'], ['#optWake', 'wake']]) {
+  $(id).checked = opt[k]; $(id).onchange = () => { opt[k] = $(id).checked; saveOpt(); log('切り替え', k, opt[k]); if (k === 'wake' && !opt[k]) releaseWake(); };
+}
+$('#logCopy').onclick = async () => { try { await navigator.clipboard.writeText(logLines.join('\n')); alert('ログをコピーしました'); } catch { alert('コピーできませんでした'); } };
+$('#logClear').onclick = () => { logLines.length = 0; localStorage.removeItem('lt.log'); renderLog(); };
+
+/* ---------- 起動 ---------- */
+$('#env').textContent = `${VERSION} ・ ${navigator.userAgent}`;
+log(`起動 ${VERSION}（${standalone() ? 'ホーム画面から' : 'ブラウザで'}）`);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(() => log('オフライン用の準備OK（Service Worker）')).catch(e => log('Service Worker を登録できません', e));
+(async () => {
+  await refreshSaved();
+  show('home'); renderHome();
+  if (cfg.url && cfg.password) { if (navigator.onLine) loadAll(); else log('オフラインなので、前回の一覧を使います'); }
+  else show('cfg');
+})();
+</script>
+</body>
+</html>
