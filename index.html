@@ -181,7 +181,7 @@ progress{width:100%;height:8px}
 
 <script>
 'use strict';
-const VERSION = 'v0.5';
+const VERSION = 'v0.6';
 const $ = s => document.querySelector(s);
 const audio = $('#audio');
 
@@ -394,14 +394,36 @@ function apiUrl(f) { return 'https://www.googleapis.com/drive/v3/files/' + encod
 // ネット再生のリンク。drive.google.com/uc（ダウンロード用のリンク）は、ブラウザの音声再生からの読み込みを 403 で断るため使えない。
 // ドライブAPI（APIキー付き）なら再生できる。リソースキーが要る古い公開リンクのファイルは、<audio> ではヘッダーを付けられないので再生できない
 function streamUrl(f) { return cfg.key && !f.includes('|') ? apiUrl(f) : null; }
-async function download(f, signal) {
+// ドライブAPIから曲を丸ごと取り寄せる。断られたときは、理由（HTTPの番号とメッセージ）を例外に入れる。
+// 1回の取り寄せは 60秒で打ち切り、失敗したら 2秒おいてもう一度だけ試す
+async function fetchOnce(f, signal) {
   const [id, rk] = f.split('|');
-  const r = await fetch(apiUrl(f), {signal, referrerPolicy: 'no-referrer-when-downgrade', headers: rk ? {'X-Goog-Drive-Resource-Keys': id + '/' + rk} : {}});
-  if (!r.ok) {
-    let msg = r.status + ''; try { const j = await r.json(); msg += ' ' + (j.error && j.error.message || ''); } catch {}
-    throw new Error('ドライブAPI ' + msg);
+  const ac = new AbortController(), stop = () => ac.abort();
+  if (signal) { if (signal.aborted) throw new DOMException('中止', 'AbortError'); signal.addEventListener('abort', stop, {once: true}); }
+  const timer = setTimeout(() => { ac.timedOut = true; ac.abort(); }, 60000);
+  try {
+    const r = await fetch(apiUrl(f), {signal: ac.signal, cache: 'no-store', referrerPolicy: 'no-referrer-when-downgrade', headers: rk ? {'X-Goog-Drive-Resource-Keys': id + '/' + rk} : {}});
+    if (!r.ok) {
+      let msg = r.status + ''; try { const j = await r.json(); msg += ' ' + (j.error && j.error.message || ''); } catch {}
+      throw new Error('ドライブAPI ' + msg);
+    }
+    return await r.blob();
+  } catch (e) {
+    if (ac.timedOut) throw new Error('60秒たっても読み込めませんでした');
+    throw e;
+  } finally { clearTimeout(timer); if (signal) signal.removeEventListener('abort', stop); }
+}
+async function fetchBlob(f, signal) {
+  try { return await fetchOnce(f, signal); }
+  catch (e) {
+    if (signal && signal.aborted) throw e;
+    log('読み込みに失敗。2秒後にもう一度試します：', e.message || e.name);
+    await new Promise(r => setTimeout(r, 2000));
+    return await fetchOnce(f, signal);
   }
-  const blob = await r.blob();
+}
+async function download(f, signal) {
+  const blob = await fetchBlob(f, signal);
   const c = await caches.open(CACHE);
   await c.put(audioKey(f), new Response(blob, {headers: {'Content-Type': blob.type || 'audio/mpeg', 'Content-Length': String(blob.size)}}));
   savedSet.add(audioKey(f));
@@ -651,7 +673,7 @@ function startQueue(p, i) {
 function playNow(ref) { prepare(); clearGap(); log('今すぐ流す：' + trackInfo(ref).title); playRef(ref, 'up', true); }
 function reserve(ref) {
   upNext.push(ref); log('予約に追加：' + trackInfo(ref).title);
-  toast(cur ? `予約しました（${upNext.length}曲目）` : '予約しました。再生ボタンで流れます'); prepare(); updateNow(); if (view === 'search') renderUp();
+  toast(cur ? `予約しました（${upNext.length}曲目）` : '予約しました。再生ボタンで流れます'); prepare(); if (cur) prefetchNext(); updateNow(); if (view === 'search') renderUp();
 }
 function setupFade() {
   try {
@@ -678,27 +700,70 @@ async function prev() {
   const i = nextPlayable(ctx.i - 1, -1); if (i >= 0) await playCtx(i, true); else audio.currentTime = 0;
 }
 function endQueue() { log('最後まで再生しました'); audio.pause(); cur = null; updateNow(); releaseWake(); if (view === 'pl') renderPl(); }
+/* ネットの曲は、<audio> に直接つながず、fetch で丸ごと取り寄せてから鳴らす。
+   iPhone では直接つなぐと何曲か流したあと読み込みが止まり（stalled → code 4）、理由も分からなかったため。
+   取り寄せなら断られた理由がログに出せて、失敗したときにもう一度試せる。流している間に次の曲も先に取り寄せておく */
+let playSeq = 0, loadCtrl = null, pre = null; // pre = {f, p: Promise<Blob>, ctrl}
+function peekNextRef() {
+  for (const r of upNext) if (driveFile(r)) return r;
+  const i = nextPlayable(ctx ? ctx.i + 1 : 0, 1); return i >= 0 ? ctx.pl.tracks[i] : null;
+}
+function prefetchNext() {
+  const r = peekNextRef(), f = r && driveFile(r);
+  if (pre && pre.f === f) return;
+  if (pre) { pre.ctrl.abort(); pre = null; }
+  if (!f || (!opt.stream && isSaved(f)) || !streamUrl(f)) return;
+  const ctrl = new AbortController(), t0 = performance.now();
+  pre = {f, ctrl, p: fetchBlob(f, ctrl.signal)};
+  pre.p.then(b => log(`次の曲「${trackInfo(r).title}」を先に読み込みました（${(b.size / 1048576).toFixed(1)}MB、${((performance.now() - t0) / 1000).toFixed(1)}秒）`),
+             e => { if (e.name !== 'AbortError') log(`次の曲の先読みに失敗：${e.message || e.name}`); });
+  pre.p.catch(() => {});
+}
+async function netBlob(f) {
+  if (pre && pre.f !== f) { pre.ctrl.abort(); pre = null; }
+  if (pre && pre.f === f) { const p = pre.p; loadCtrl = pre.ctrl; pre = null; try { return await p; } catch (e) { if (e.name === 'AbortError') throw e; log('先読みが失敗していたので、もう一度読み込みます'); } }
+  loadCtrl = new AbortController();
+  return fetchBlob(f, loadCtrl.signal);
+}
 async function playRef(ref, from, user) {
+  const seq = ++playSeq;
   cur = {ref, from};
+  if (loadCtrl) { loadCtrl.abort(); loadCtrl = null; }
   const f = driveFile(ref), ti = trackInfo(ref), label = from === 'ctx' ? `${ctx.i + 1}曲目「${ti.title}」` : `予約「${ti.title}」`;
-  if (objUrl) { URL.revokeObjectURL(objUrl); objUrl = null; }
-  let src, how;
+  let src, how, url = null; // url = この曲のために作った blob の URL
   if (!opt.stream && isSaved(f)) {
-    try { const r = await (await caches.open(CACHE)).match(audioKey(f)); objUrl = URL.createObjectURL(await r.blob()); src = objUrl; how = '端末'; }
+    try { const r = await (await caches.open(CACHE)).match(audioKey(f)); url = src = URL.createObjectURL(await r.blob()); how = '端末'; }
     catch (e) { log('保存した曲を読めません。ネットから再生します', e); }
   }
-  if (!src) { src = streamUrl(f); how = 'ネット'; }
+  if (!src && streamUrl(f) && seq === playSeq) {
+    audio.pause(); updateNow(); $('#gapMsg').textContent = '読み込み中…';
+    const t0 = performance.now();
+    try {
+      const b = await netBlob(f);
+      if (seq !== playSeq) return;
+      url = src = URL.createObjectURL(b); how = 'ネット';
+      log(`${label}を読み込みました（${(b.size / 1048576).toFixed(1)}MB、${((performance.now() - t0) / 1000).toFixed(1)}秒）`);
+    } catch (e) {
+      if (seq !== playSeq) return;
+      log(`${label}を取り寄せられません：${e.message || e.name}。直接つないで再生してみます`);
+      src = streamUrl(f); how = 'ネット（直接）';
+    }
+    $('#gapMsg').textContent = '';
+  }
+  if (seq !== playSeq) { if (url) URL.revokeObjectURL(url); return; }
   if (!src) {
     const why = cfg.key ? 'このファイルは古い公開リンクのため、ネットからは再生できません（端末に保存すれば再生できます）' : 'ネットから再生するには、設定で Google ドライブ API キーを入れてください';
     log(`${label}を再生できません：${why}`); updateNow(); $('#gapMsg').textContent = '再生できません'; alert(why); return;
   }
   if (gain) { gain.gain.cancelScheduledValues(0); gain.gain.value = 1; }
   audio.src = src;
+  if (objUrl) URL.revokeObjectURL(objUrl); objUrl = url; // 前の曲の blob は、新しい曲に切り替えてから手放す
   log(`${label}を${how}から再生（${user ? '操作' : '自動'}・${document.visibilityState === 'visible' ? '画面表示中' : '画面が裏'}）`);
   updateNow(); setMeta(ti);
   try { if (actx && actx.state !== 'running') await actx.resume(); await audio.play(); }
-  catch (e) { log('再生できません', e.name, e.message); setPP(false); }
-  requestWake();
+  catch (e) { if (seq === playSeq) { log('再生できません', e.name, e.message); setPP(false); } }
+  if (seq !== playSeq) return;
+  requestWake(); prefetchNext();
   if (view === 'pl') renderPl();
 }
 function updateNow() {
