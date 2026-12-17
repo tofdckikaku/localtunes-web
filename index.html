@@ -108,7 +108,7 @@ progress{width:100%;height:8px}
     <div class="sub" style="margin-bottom:10px">ここに入れた内容は、この端末の中にだけ保存されます。</div>
     <label class="f">共有サーバーのURL（/exec で終わるもの）<input id="cUrl" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label class="f">合言葉<input id="cPw" type="password" autocomplete="off"></label>
-    <label class="f">Google ドライブ API キー（曲の再生と、端末への保存に必要です）<input id="cKey" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label class="f">Google ドライブ API キー（予備。共有サーバーが曲を渡せないときだけ使います）<input id="cKey" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <div class="row"><button class="acc" id="cSave">保存して読み込む</button><button id="cLink">設定リンクをコピー</button></div>
     <div class="sub" style="margin-top:8px">「設定リンクをコピー」は、URLとAPIキーだけを入れたリンクを作ります（合言葉は入りません）。PCで作ってiPhoneに送ると、入力の手間が省けます。</div>
   </div>
@@ -193,7 +193,7 @@ progress{width:100%;height:8px}
 
 <script>
 'use strict';
-const VERSION = 'v0.10';
+const VERSION = 'v0.11';
 const $ = s => document.querySelector(s);
 const audio = $('#audio');
 
@@ -413,12 +413,31 @@ function apiUrl(f) { return 'https://www.googleapis.com/drive/v3/files/' + encod
 function streamUrl(f) { return cfg.key && !f.includes('|') ? apiUrl(f) : null; }
 // ドライブAPIから曲を丸ごと取り寄せる。断られたときは、理由（HTTPの番号とメッセージ）を例外に入れる。
 // 1回の取り寄せは 60秒で打ち切り、失敗したら 2秒おいてもう一度だけ試す
+/* 曲は、まず共有サーバー（Apps Script）からもらう。サーバーがドライブの中で読んで渡すので、
+   ブラウザがドライブから直接たくさんダウンロードして Google に止められる（「Sorry...」の 403）ことがない。
+   サーバーが古くて曲を渡せないときだけ、APIキーでドライブから直接取り寄せる */
+let serverAudio = null; // null：まだ分からない / true：サーバーからもらえる / false：サーバーが古い
+const canNet = f => !!f && (!!(cfg.url && cfg.password && serverAudio !== false) || !!streamUrl(f) || !!(cfg.key && f.includes('|')));
 async function fetchOnce(f, signal) {
   const [id, rk] = f.split('|');
   const ac = new AbortController(), stop = () => ac.abort();
   if (signal) { if (signal.aborted) throw new DOMException('中止', 'AbortError'); signal.addEventListener('abort', stop, {once: true}); }
-  const timer = setTimeout(() => { ac.timedOut = true; ac.abort(); }, 60000);
+  const timer = setTimeout(() => { ac.timedOut = true; ac.abort(); }, 90000);
   try {
+    if (cfg.url && cfg.password && serverAudio !== false) {
+      const r = await fetch(cfg.url, {method: 'POST', signal: ac.signal, cache: 'no-store', body: JSON.stringify({action: 'audio', file: f, password: cfg.password})});
+      let d; try { d = await r.json(); } catch { throw new Error('共有サーバーの応答が正しくありません（' + r.status + '）'); }
+      if (d.error === '不明な操作です') {
+        serverAudio = false; log('共有サーバーが古く、曲を渡せません。APIキーでドライブから直接取り寄せます（サーバーの更新が必要です）');
+        if (!cfg.key) throw new Error('共有サーバーを更新するか、設定で Google ドライブ API キーを入れてください');
+      } else {
+        if (d.error) throw new Error('共有サーバー：' + (d.error === 'password' ? '合言葉が違います' : d.error));
+        if (serverAudio !== true) { serverAudio = true; log('曲は共有サーバーからもらいます'); }
+        const bin = atob(d.data), u8 = new Uint8Array(bin.length);
+        for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+        return new Blob([u8], {type: d.mime || 'audio/mpeg'});
+      }
+    }
     const r = await fetch(apiUrl(f), {signal: ac.signal, cache: 'no-store', referrerPolicy: 'no-referrer-when-downgrade', headers: rk ? {'X-Goog-Drive-Resource-Keys': id + '/' + rk} : {}});
     if (!r.ok) {
       let msg = r.status + ''; try { const j = await r.json(); msg += ' ' + (j.error && j.error.message || ''); } catch {}
@@ -426,7 +445,7 @@ async function fetchOnce(f, signal) {
     }
     return await r.blob();
   } catch (e) {
-    if (ac.timedOut) throw new Error('60秒たっても読み込めませんでした');
+    if (ac.timedOut) throw new Error('90秒たっても読み込めませんでした');
     throw e;
   } finally { clearTimeout(timer); if (signal) signal.removeEventListener('abort', stop); }
 }
@@ -552,7 +571,7 @@ $('#plCopy').onclick = () => {
 
 let dlAbort = null;
 async function saveTracks(name, files, onProgress) {
-  if (!cfg.key) { alert('端末に保存するには、設定で Google ドライブ API キーを入れてください'); show('cfg'); return; }
+  if (!files.some(canNet)) { alert('端末に保存するには、設定で共有サーバーと合言葉（または Google ドライブ API キー）を入れてください'); show('cfg'); return; }
   const todo = [...new Set(files.filter(f => f && !isSaved(f)))];
   if (!todo.length) { toast('すべて保存済みです'); return; }
   dlAbort = new AbortController();
@@ -768,7 +787,7 @@ function prefetchNext() {
   const r = peekNextRef(), f = r && driveFile(r);
   if (pre && pre.f === f) return;
   if (pre) { pre.ctrl.abort(); pre = null; }
-  if (!f || (!opt.stream && isSaved(f)) || !streamUrl(f)) return;
+  if (!f || (!opt.stream && isSaved(f)) || !canNet(f)) return;
   const ctrl = new AbortController(), t0 = performance.now();
   pre = {f, ctrl, p: fetchBlob(f, ctrl.signal)};
   pre.p.then(b => log(`次の曲「${trackInfo(r).title}」を先に読み込みました（${(b.size / 1048576).toFixed(1)}MB、${((performance.now() - t0) / 1000).toFixed(1)}秒）`),
@@ -791,7 +810,7 @@ async function playRef(ref, from, user) {
     try { const r = await (await caches.open(CACHE)).match(audioKey(f)); url = src = URL.createObjectURL(await r.blob()); how = '端末'; }
     catch (e) { log('保存した曲を読めません。ネットから再生します', e); }
   }
-  if (!src && streamUrl(f) && seq === playSeq) {
+  if (!src && canNet(f) && seq === playSeq) {
     // 読み込みの間は無音を流し続ける。
     // ・自動で次へ進むとき：止めると、画面ロック中の iPhone がページを止めてしまう
     // ・ボタンを押したとき：押した瞬間に鳴らし始めておかないと、読み込みに時間がかかった場合に iPhone が再生を断る（NotAllowedError）
@@ -806,13 +825,13 @@ async function playRef(ref, from, user) {
     } catch (e) {
       if (seq !== playSeq) return;
       log(`${label}を取り寄せられません：${e.message || e.name}。直接つないで再生してみます`);
-      src = streamUrl(f); how = 'ネット（直接）';
+      src = streamUrl(f); how = 'ネット（直接）'; if (!src) { log(`${label}を再生できません`); $('#gapMsg').textContent = '読み込めません'; audio.pause(); return; }
     }
     $('#gapMsg').textContent = '';
   }
   if (seq !== playSeq) { if (url) URL.revokeObjectURL(url); return; }
   if (!src) {
-    const why = cfg.key ? 'このファイルは古い公開リンクのため、ネットからは再生できません（端末に保存すれば再生できます）' : 'ネットから再生するには、設定で Google ドライブ API キーを入れてください';
+    const why = cfg.key || cfg.password ? 'このファイルは古い公開リンクのため、ネットからは再生できません（端末に保存すれば再生できます）' : 'ネットから再生するには、設定で Google ドライブ API キーを入れてください';
     log(`${label}を再生できません：${why}`); updateNow(); $('#gapMsg').textContent = '再生できません'; alert(why); return;
   }
   if (gain) { gain.gain.cancelScheduledValues(0); gain.gain.value = 1; }
