@@ -86,6 +86,8 @@ h2{font-size:14px;color:var(--sub);font-weight:600;margin:18px 0 4px}
 #sheet .box button.danger svg.i{color:var(--ng)}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 210px);background:#333;color:#fff;padding:8px 14px;border-radius:20px;font-size:14px;z-index:30;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
 #toast.on{opacity:1}
+#update{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 12px 0;padding:10px 12px;border-radius:10px;background:#1db95422;border:1px solid var(--acc);font-size:14px}
+#update.hidden{display:none}
 .hidden{display:none!important}
 progress{width:100%;height:8px}
 </style>
@@ -98,6 +100,7 @@ progress{width:100%;height:8px}
   <button class="icon" id="toLog" aria-label="動作ログ" data-ic="log"></button>
   <button class="icon" id="toCfg" aria-label="設定" data-ic="settings"></button>
 </header>
+<div id="update" class="hidden"><span></span><button class="acc" id="updateBtn">更新する</button></div>
 
 <!-- 設定 -->
 <section id="vCfg" class="hidden">
@@ -132,6 +135,7 @@ progress{width:100%;height:8px}
   <h2>共有中のプレイリスト（PC版と同じ・見るだけ）</h2>
   <ul class="list" id="pls"></ul>
   <div class="row" style="margin-top:12px"><button id="reload">共有サーバーから読み直す</button></div>
+  <div class="sub" id="ver" style="margin-top:14px;text-align:center"></div>
 </section>
 
 <!-- 検索 -->
@@ -189,7 +193,7 @@ progress{width:100%;height:8px}
 
 <script>
 'use strict';
-const VERSION = 'v0.7';
+const VERSION = 'v0.8';
 const $ = s => document.querySelector(s);
 const audio = $('#audio');
 
@@ -957,8 +961,25 @@ $('#logClear').onclick = () => { logLines.length = 0; localStorage.removeItem('l
 
 /* ---------- 起動 ---------- */
 $('#env').textContent = `${VERSION} ・ ${navigator.userAgent}`;
+$('#ver').textContent = `LocalTunes 例会（検証版）${VERSION}`;
 log(`起動 ${VERSION}（${standalone() ? 'ホーム画面から' : 'ブラウザで'}）`);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(() => log('オフライン用の準備OK（Service Worker）')).catch(e => log('Service Worker を登録できません', e));
+/* 新しい版の確認：起動したときと、画面に戻ったときに、公開中の版を調べる。
+   新しければ上に知らせを出す（曲を流している間は勝手に読み直さない） */
+async function checkUpdate() {
+  try {
+    const t = await (await fetch('index.html?v=' + Date.now(), {cache: 'no-store'})).text();
+    const m = t.match(/const VERSION = '([^']+)'/); if (!m || m[1] === VERSION) return;
+    log(`新しい版 ${m[1]} があります（いまは ${VERSION}）`);
+    const b = $('#update'); b.classList.remove('hidden'); b.querySelector('span').textContent = `新しい版 ${m[1]} があります（いまは ${VERSION}）`;
+  } catch {}
+}
+$('#updateBtn').onclick = () => {
+  if (cur && !audio.paused && !confirm('曲を流している途中です。止めて読み直しますか？')) return;
+  log('新しい版に更新します'); location.reload();
+};
+checkUpdate();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'}).then(() => log('オフライン用の準備OK（Service Worker）')).catch(e => log('Service Worker を登録できません', e));
 (async () => {
   data = await readData();
   await refreshSaved();
