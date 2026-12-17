@@ -9,6 +9,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="LocalTunes">
 <meta name="theme-color" content="#121212">
+<!-- ドライブAPIのキーは「https://tofdckikaku.github.io/*」に制限している。ブラウザの初期設定ではほかのサイトへ
+     「https://tofdckikaku.github.io/」（ページの場所を省いた形）しか送らず、この制限に通らないため、ページの場所まで送る -->
+<meta name="referrer" content="no-referrer-when-downgrade">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <style>
@@ -122,7 +125,7 @@ progress{width:100%;height:8px}
 
 <script>
 'use strict';
-const VERSION = 'v0.2';
+const VERSION = 'v0.3';
 const $ = s => document.querySelector(s);
 const audio = $('#audio');
 
@@ -243,7 +246,7 @@ function apiUrl(f) { return 'https://www.googleapis.com/drive/v3/files/' + encod
 function streamUrl(f) { return cfg.key && !f.includes('|') ? apiUrl(f) : null; }
 async function download(f, signal) {
   const [id, rk] = f.split('|');
-  const r = await fetch(apiUrl(f), {signal, headers: rk ? {'X-Goog-Drive-Resource-Keys': id + '/' + rk} : {}});
+  const r = await fetch(apiUrl(f), {signal, referrerPolicy: 'no-referrer-when-downgrade', headers: rk ? {'X-Goog-Drive-Resource-Keys': id + '/' + rk} : {}});
   if (!r.ok) {
     let msg = r.status + ''; try { const j = await r.json(); msg += ' ' + (j.error && j.error.message || ''); } catch {}
     throw new Error('ドライブAPI ' + msg);
