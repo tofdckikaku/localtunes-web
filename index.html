@@ -62,7 +62,13 @@ h2{font-size:14px;color:var(--sub);font-weight:600;margin:18px 0 4px}
 #np{font-size:20px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #npSub,#nextT{color:var(--sub);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #nextT{cursor:pointer}
-#bar{height:6px;background:#333;border-radius:3px;margin:8px 0;position:relative;overflow:hidden}
+#seek{padding:9px 0;margin:-1px 0;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:pointer}
+#bar{height:6px;background:#333;border-radius:3px;position:relative;overflow:hidden;transition:height .15s}
+#seek.on #bar{height:14px;border-radius:7px}
+#seek.on #bar i{background:#fff}
+.list li .grip{flex:none;padding:10px 8px;margin:-10px 0;color:var(--sub);touch-action:none;cursor:grab;display:inline-flex}
+.list li.drag{background:#2a2a2a;box-shadow:inset 0 0 0 1px var(--acc)}
+#lockNote,#sortBar{margin-top:8px;justify-content:space-between}
 #bar i{position:absolute;left:0;top:0;bottom:0;background:var(--acc);width:0}
 #time{display:flex;justify-content:space-between;color:var(--sub);font-size:12px;font-variant-numeric:tabular-nums}
 #ctl{display:flex;justify-content:space-around;align-items:center;margin-top:6px}
@@ -153,7 +159,9 @@ progress{width:100%;height:8px}
     <div id="plWarn" class="warn" style="margin-top:6px"></div>
     <progress id="dlProg" class="hidden" max="1" value="0"></progress>
     <div class="row" style="margin-top:10px"><button class="acc" id="start" data-ic="playFill">例会を始める</button><button id="dl" data-ic="download">端末に保存</button><button id="dlStop" class="hidden">中止</button></div>
-    <div class="row" style="margin-top:8px" id="mineBtns"><button id="addSongs" data-ic="plus">曲を追加</button><button id="plGap" data-ic="timer">曲間</button><button id="plRename" data-ic="pencil">名前を変える</button><button id="plDel" class="danger" data-ic="trash">削除</button></div>
+    <div class="row" style="margin-top:8px" id="mineBtns"><button id="addSongs" data-ic="plus">曲を追加</button><button id="plSort" data-ic="move">並べ替え</button><button id="plGap" data-ic="timer">曲間</button><button id="plRename" data-ic="pencil">名前を変える</button><button id="plDel" class="danger" data-ic="trash">削除</button><button id="plLock" data-ic="lock">編集をロック</button></div>
+    <div class="row hidden" id="lockNote"><span class="sub">ロック中：曲の追加・並べ替え・削除はできません</span><button id="plUnlock" data-ic="unlock">ロックを外す</button></div>
+    <div class="row hidden" id="sortBar"><span class="sub">右のつまみを押したまま上下に動かします</span><button class="acc" id="sortDone" data-ic="check">完了</button></div>
     <div class="row" style="margin-top:8px" id="sharedBtns"><button id="plCopy" data-ic="copy">この端末にコピーして編集</button></div>
   </div>
   <ul class="list" id="tracks"></ul>
@@ -169,7 +177,7 @@ progress{width:100%;height:8px}
 <div id="player" class="hidden">
   <div id="np">—</div>
   <div id="npSub"></div>
-  <div id="bar"><i></i></div>
+  <div id="seek" title="長押ししたまま動かすと、その位置へ飛びます"><div id="bar"><i></i></div></div>
   <div id="time"><span id="tCur">0:00</span><span id="gapMsg"></span><span id="tDur">0:00</span></div>
   <div id="nextT"></div>
   <div id="ctl"><button id="prev" aria-label="前の曲" data-ic="prev"></button><button id="pp" aria-label="再生/一時停止" data-ic="playFill"></button><button id="next" aria-label="次の曲" data-ic="next"></button><button id="fade" aria-label="フェードアウトして止める" class="hidden" data-ic="fade"></button></div>
@@ -181,7 +189,7 @@ progress{width:100%;height:8px}
 
 <script>
 'use strict';
-const VERSION = 'v0.6';
+const VERSION = 'v0.7';
 const $ = s => document.querySelector(s);
 const audio = $('#audio');
 
@@ -213,6 +221,9 @@ const IC = {
   pencil: '<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
   copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16V5a2 2 0 0 1 2-2h11"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>',
+  grip: '<path d="M5 8h14M5 12h14M5 16h14"/>',
   fade: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5"/>',
 };
 const ic = (name, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[name]}</svg>`;
@@ -253,11 +264,13 @@ function saveOpt() { localStorage.setItem('lt.opt', JSON.stringify(opt)); }
 /* ---------- 画面の切り替え ---------- */
 let view = 'home', curPl = null, addTarget = null; // addTarget: 検索から曲を足す先（この端末のプレイリスト）
 const navStack = [];
+let sorting = false; // プレイリストを並べ替え中か
 const VIEWS = {cfg: 'vCfg', home: 'vHome', search: 'vSearch', pl: 'vPl', log: 'vLog'};
 function show(v, push = true) {
   if (push && view !== v) navStack.push(view);
   if (v === 'home') navStack.length = 0;
   if (view === 'search' && v !== 'search') addTarget = null;
+  if (v !== view) sorting = false; // 並べ替えは、画面を移ると終わる
   view = v;
   for (const [k, id] of Object.entries(VIEWS)) $('#' + id).classList.toggle('hidden', k !== v);
   $('#back').classList.toggle('hidden', v === 'home');
@@ -469,16 +482,54 @@ function renderPl() {
   $('#title').textContent = p.name;
   $('#plInfo').innerHTML = `${p.mine ? 'この端末のプレイリスト' : '共有中のプレイリスト'} ・ ${n}曲 ・ 曲間 ${p.gap}秒 ・ 端末に保存 ${saved}/${onDrive}` + (saved === onDrive && onDrive ? ` <span class="ok">${ic('check')} オフラインで再生できます</span>` : '');
   $('#plWarn').textContent = onDrive < n && data ? `ドライブで見つからない曲が ${n - onDrive}曲あります（再生できず、飛ばします）` : '';
-  $('#mineBtns').classList.toggle('hidden', !p.mine); $('#sharedBtns').classList.toggle('hidden', !!p.mine);
+  const locked = p.mine && p.locked; if (!p.mine || locked) sorting = false;
+  $('#mineBtns').classList.toggle('hidden', !p.mine || locked || sorting); $('#sharedBtns').classList.toggle('hidden', !!p.mine);
+  $('#lockNote').classList.toggle('hidden', !locked); $('#sortBar').classList.toggle('hidden', !sorting);
   $('#start').disabled = !onDrive;
   $('#tracks').innerHTML = n ? p.tracks.map((t, i) => {
     const f = files[i], ti = trackInfo(t), st = !f ? `<span class="ng">${ic('alert')}ドライブに無い</span>` : isSaved(f) ? `<span class="ok" title="端末に保存済み">${ic('check')}</span>` : `<span class="sub" title="ネットから再生">${ic('cloud')}</span>`;
     const playing = ctx && ctx.pl === p && ctx.i === i && cur && cur.from === 'ctx';
-    return `<li data-i="${i}" class="${playing ? 'cur' : ''}"><div class="n">${i + 1}</div><div class="t"><b>${flagHTML(ti.region)}${esc(ti.title)}</b><span>${esc([ti.artist, infoLine(ti), ti.dur ? fmt(ti.dur) : ''].filter(Boolean).join(' ・ '))}</span></div><div class="st">${st}</div></li>`;
+    return `<li data-i="${i}" class="${playing ? 'cur' : ''}"><div class="n">${i + 1}</div><div class="t"><b>${flagHTML(ti.region)}${esc(ti.title)}</b><span>${esc([ti.artist, infoLine(ti), ti.dur ? fmt(ti.dur) : ''].filter(Boolean).join(' ・ '))}</span></div><div class="st">${st}</div>${sorting ? `<span class="grip" aria-label="つかんで動かす">${ic('grip')}</span>` : ''}</li>`;
   }).join('') : '<li class="empty">曲がありません。「曲を追加」で検索して追加します。</li>';
 }
-$('#tracks').onclick = e => { const li = e.target.closest('li[data-i]'); if (li) trackSheet(curPl, +li.dataset.i); };
+$('#tracks').onclick = e => { if (sorting) return; const li = e.target.closest('li[data-i]'); if (li) trackSheet(curPl, +li.dataset.i); };
 $('#start').onclick = () => startQueue(curPl, 0);
+/* 編集のロック：例会で流す人が、うっかり曲順を変えたり消したりしないように */
+$('#plSort').onclick = () => { sorting = true; renderPl(); };
+$('#sortDone').onclick = () => { sorting = false; renderPl(); };
+$('#plLock').onclick = () => { curPl.locked = true; sorting = false; saveMine(); renderPl(); log(`プレイリスト「${curPl.name}」をロックしました`); toast('ロックしました。曲順は変えられません'); };
+$('#plUnlock').onclick = () => {
+  if (!confirm(`「${curPl.name}」のロックを外しますか？\n外すと、曲の追加・並べ替え・削除ができるようになります。`)) return;
+  curPl.locked = false; saveMine(); renderPl(); log(`プレイリスト「${curPl.name}」のロックを外しました`);
+};
+/* 並べ替え：つまみを押したまま動かす。画面の上端・下端に近づくと自動でスクロールする */
+$('#tracks').addEventListener('pointerdown', e => {
+  const g = e.target.closest('.grip'); if (!g || !sorting) return;
+  e.preventDefault();
+  const ul = $('#tracks'), li = g.closest('li'), from = +li.dataset.i;
+  let y = e.clientY, raf = 0;
+  li.classList.add('drag'); try { g.setPointerCapture(e.pointerId); } catch {}
+  const mid = x => { const r = x.getBoundingClientRect(); return r.top + r.height / 2; };
+  const place = () => {
+    for (let k = 0; k < 300; k++) {
+      const pv = li.previousElementSibling, nx = li.nextElementSibling;
+      if (pv && y < mid(pv)) ul.insertBefore(li, pv);
+      else if (nx && y > mid(nx)) ul.insertBefore(nx, li);
+      else break;
+    }
+  };
+  const bottom = () => innerHeight - ($('#player').classList.contains('hidden') ? 0 : $('#player').offsetHeight);
+  const loop = () => { const d = y < 90 ? -10 : y > bottom() - 50 ? 10 : 0; if (d) { scrollBy(0, d); place(); } raf = requestAnimationFrame(loop); };
+  raf = requestAnimationFrame(loop);
+  const move = ev => { y = ev.clientY; place(); };
+  const up = () => {
+    cancelAnimationFrame(raf); g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
+    li.classList.remove('drag');
+    const to = [...ul.children].indexOf(li);
+    if (to !== from) { log(`並べ替え：${from + 1}曲目を ${to + 1}曲目へ`); moveTrack(curPl, from, to); } else renderPl();
+  };
+  g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+});
 $('#addSongs').onclick = () => { addTarget = curPl; show('search'); };
 $('#plGap').onclick = () => {
   const v = prompt('曲と曲の間の無音（0〜10秒）', curPl.gap); if (v === null) return;
@@ -544,7 +595,7 @@ function trackSheet(p, i) {
   const ref = p.tracks[i], f = driveFile(ref), items = [];
   if (f) items.push({icon: 'playFill', label: `${i + 1}曲目からプレイリストを再生`, run: () => startQueue(p, i)});
   items.push(...songItems(ref));
-  if (p.mine) {
+  if (p.mine && !p.locked) {
     if (i > 0) items.push({icon: 'up', label: '1つ上へ', run: () => moveTrack(p, i, i - 1)});
     if (i < p.tracks.length - 1) items.push({icon: 'down', label: '1つ下へ', run: () => moveTrack(p, i, i + 1)});
     if (p.tracks.length > 2) items.push({icon: 'move', label: '番号を指定して移動…', run: () => { const v = parseInt(prompt(`何番目に移しますか？（1〜${p.tracks.length}）`, i + 1), 10); if (v >= 1 && v <= p.tracks.length) moveTrack(p, i, v - 1); }});
@@ -553,7 +604,7 @@ function trackSheet(p, i) {
   sheet(`${i + 1}. ${songTitle(ref)}`, songSub(ref), items);
 }
 function pickPlaylist(ref) {
-  const items = mine.map(p => ({label: `${p.name}（${p.tracks.length}曲）`, run: () => addToPl(p, ref)}));
+  const items = mine.filter(p => !p.locked).map(p => ({label: `${p.name}（${p.tracks.length}曲）`, run: () => addToPl(p, ref)}));
   items.push({icon: 'plus', label: '新しいプレイリストを作って追加', run: () => { const n = askName('新しいプレイリスト'); if (n) addToPl(createPl(n), ref); }});
   sheet('プレイリストに追加', trackInfo(ref).title, items);
 }
@@ -570,7 +621,7 @@ function editKeepingPos(p, fn, removedAt) {
   const playing = ctx && ctx.pl === p ? p.tracks[ctx.i] : null;
   fn();
   if (playing) { const j = p.tracks.indexOf(playing); ctx.i = j >= 0 ? j : removedAt - 1; }
-  saveMine(); renderPl(); updateNow();
+  saveMine(); renderPl(); updateNow(); if (cur) prefetchNext();
 }
 function moveTrack(p, from, to) { editKeepingPos(p, () => { const [t] = p.tracks.splice(from, 1); p.tracks.splice(to, 0, t); }); }
 function removeTrack(p, i) { editKeepingPos(p, () => p.tracks.splice(i, 1), i); }
@@ -695,6 +746,7 @@ async function next(user) {
   return playCtx(nextPlayable(ctx ? ctx.i + 1 : 0, 1), user);
 }
 async function prev() {
+  if (inGap && cur) { clearGap(); return playRef(cur.ref, cur.from, true); } // 曲間なら、いま終わった曲をもう一度
   clearGap();
   if (audio.currentTime > 3 || !cur || cur.from !== 'ctx') { audio.currentTime = 0; return; }
   const i = nextPlayable(ctx.i - 1, -1); if (i >= 0) await playCtx(i, true); else audio.currentTime = 0;
@@ -736,7 +788,9 @@ async function playRef(ref, from, user) {
     catch (e) { log('保存した曲を読めません。ネットから再生します', e); }
   }
   if (!src && streamUrl(f) && seq === playSeq) {
-    audio.pause(); updateNow(); $('#gapMsg').textContent = '読み込み中…';
+    // 自動で次へ進むときは、読み込みの間も無音を流し続ける（止めると、画面ロック中の iPhone がページを止めてしまう）
+    if (user) audio.pause(); else { audio.loop = true; audio.src = silenceUrl(1); audio.play().catch(() => {}); }
+    updateNow(); $('#gapMsg').textContent = '読み込み中…';
     const t0 = performance.now();
     try {
       const b = await netBlob(f);
@@ -756,7 +810,7 @@ async function playRef(ref, from, user) {
     log(`${label}を再生できません：${why}`); updateNow(); $('#gapMsg').textContent = '再生できません'; alert(why); return;
   }
   if (gain) { gain.gain.cancelScheduledValues(0); gain.gain.value = 1; }
-  audio.src = src;
+  audio.loop = false; audio.src = src;
   if (objUrl) URL.revokeObjectURL(objUrl); objUrl = url; // 前の曲の blob は、新しい曲に切り替えてから手放す
   log(`${label}を${how}から再生（${user ? '操作' : '自動'}・${document.visibilityState === 'visible' ? '画面表示中' : '画面が裏'}）`);
   updateNow(); setMeta(ti);
@@ -786,7 +840,7 @@ if ('mediaSession' in navigator) {
   h('play', () => togglePlay(true)); h('pause', () => togglePlay(false)); h('nexttrack', () => next(true)); h('previoustrack', () => prev());
 }
 function togglePlay(want) {
-  if (gapTimer) { log('曲間の途中で再生を押したので、すぐ次の曲へ'); return next(true); }
+  if (inGap) { log('曲間の途中で再生を押したので、すぐ次の曲へ'); return next(true); }
   if (!cur) { if (upNext.length) return next(true); if (ctx) return startQueue(ctx.pl, 0); return; }
   if (want === undefined) want = audio.paused;
   if (want) { if (actx) actx.resume(); audio.play().catch(e => log('再生できません', e.name, e.message)); } else audio.pause();
@@ -802,26 +856,75 @@ $('#fade').onclick = () => {
 
 audio.addEventListener('play', () => setPP(true));
 audio.addEventListener('pause', () => setPP(false));
+let seeking = false;
 audio.addEventListener('timeupdate', () => {
+  if (inGap || audio.loop || seeking) return; // 無音を流している間と、バーを動かしている間は表示を変えない
   const d = audio.duration; $('#tCur').textContent = fmt(audio.currentTime); $('#tDur').textContent = fmt(d);
   $('#bar i').style.width = (d ? audio.currentTime / d * 100 : 0) + '%';
 });
+/* 時間のバー：長押し（0.35秒）してから左右に動かし、指を離した位置へ飛ぶ。
+   軽く触れただけ・横にこすっただけでは飛ばない（例会中にうっかり飛ばさないため） */
+(() => {
+  const el = $('#seek'); let timer = 0, x0 = 0, ratio = 0, id = null;
+  const at = x => { const r = $('#bar').getBoundingClientRect(); return Math.min(1, Math.max(0, (x - r.left) / r.width)); };
+  const paint = () => { $('#bar i').style.width = ratio * 100 + '%'; $('#tCur').textContent = fmt(ratio * audio.duration); };
+  const canSeek = () => cur && !inGap && !audio.loop && isFinite(audio.duration) && audio.duration > 0;
+  el.addEventListener('pointerdown', e => {
+    if (!canSeek() || id !== null) return;
+    id = e.pointerId; x0 = e.clientX; try { el.setPointerCapture(id); } catch {}
+    timer = setTimeout(() => { timer = 0; seeking = true; el.classList.add('on'); ratio = at(x0); paint(); if (navigator.vibrate) navigator.vibrate(15); }, 350);
+  });
+  el.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    if (timer) { if (Math.abs(e.clientX - x0) > 12) { clearTimeout(timer); timer = 0; id = null; } return; }
+    if (seeking) { ratio = at(e.clientX); paint(); }
+  });
+  const end = (e, ok) => {
+    if (e.pointerId !== id) return; id = null;
+    if (timer) { clearTimeout(timer); timer = 0; toast('時間を飛ばすには、バーを長押ししたまま左右に動かします'); return; }
+    if (!seeking) return;
+    seeking = false; el.classList.remove('on');
+    if (ok && canSeek()) { const t = ratio * audio.duration; log(`${fmt(audio.currentTime)} から ${fmt(t)} へ飛びました`); audio.currentTime = t; }
+  };
+  el.addEventListener('pointerup', e => end(e, true));
+  el.addEventListener('pointercancel', e => end(e, false));
+  el.addEventListener('contextmenu', e => e.preventDefault());
+})();
 audio.addEventListener('error', () => { const e = audio.error; if (audio.getAttribute('src')) log('音声の読み込みエラー', e ? `code ${e.code} ${e.message || ''}` : ''); });
 audio.addEventListener('stalled', () => log('音声の読み込みが止まっています（stalled）'));
+/* 曲間：無音の音声を同じ <audio> で流して数える。
+   タイマー（setTimeout）だけだと、画面を消したり別のタブを見たりすると止まって、次の曲に進まなかった。
+   音声を流している間は iPhone でもページが動き続けるので、無音が終わった（ended）ところで次へ進む。
+   タイマーも念のため残し、先に来たほうで進む */
+const silenceUrls = {};
+function silenceUrl(sec) { // 8kHz・8bit・モノラルの無音 WAV（1秒 8KB）
+  if (silenceUrls[sec]) return silenceUrls[sec];
+  const n = Math.max(1, Math.round(sec * 8000)), b = new DataView(new ArrayBuffer(44 + n)), w = (o, s) => [...s].forEach((c, k) => b.setUint8(o + k, c.charCodeAt(0)));
+  w(0, 'RIFF'); b.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, 8000, true); b.setUint32(28, 8000, true); b.setUint16(32, 1, true); b.setUint16(34, 8, true); w(36, 'data'); b.setUint32(40, n, true);
+  for (let k = 0; k < n; k++) b.setUint8(44 + k, 128);
+  return silenceUrls[sec] = URL.createObjectURL(new Blob([b.buffer], {type: 'audio/wav'}));
+}
+let inGap = false, gapDone = null;
 audio.addEventListener('ended', () => {
+  if (inGap) return gapDone('無音が終わった');
   // 曲間はプレイリストの設定。予約の曲のあとも、流しているプレイリストの曲間を入れる
   const gap = ctx ? ctx.pl.gap : 0;
   log(`曲が終わりました（${document.visibilityState === 'visible' ? '画面表示中' : '画面が裏'}）。曲間 ${gap}秒`);
   if (!gap) return next(false);
-  gapEnd = performance.now() + gap * 1000; const startedAt = Date.now();
-  gapTimer = setTimeout(() => {
-    const late = Date.now() - startedAt - gap * 1000;
-    log(`曲間が終わりました（予定より ${late}ms 遅れ）`); gapTimer = null; next(false);
-  }, gap * 1000);
+  inGap = true; gapEnd = performance.now() + gap * 1000; const startedAt = Date.now();
+  gapDone = why => {
+    if (!inGap) return;
+    log(`曲間が終わりました（${why}・予定より ${Date.now() - startedAt - gap * 1000}ms 遅れ・${document.visibilityState === 'visible' ? '画面表示中' : '画面が裏'}）`);
+    next(false);
+  };
+  audio.loop = false; audio.src = silenceUrl(gap);
+  audio.play().catch(e => { if (e.name !== 'AbortError') log('曲間の無音を流せません（タイマーで進みます）', e.name, e.message); });
+  gapTimer = setTimeout(() => gapDone('タイマー'), gap * 1000 + 400);
   tickGap();
 });
-function tickGap() { if (!gapTimer) { $('#gapMsg').textContent = ''; return; } $('#gapMsg').textContent = `曲間 ${Math.max(0, (gapEnd - performance.now()) / 1000).toFixed(1)}秒`; requestAnimationFrame(tickGap); }
-function clearGap() { if (gapTimer) { clearTimeout(gapTimer); gapTimer = null; } $('#gapMsg').textContent = ''; }
+function tickGap() { if (!inGap) { $('#gapMsg').textContent = ''; return; } $('#gapMsg').textContent = `曲間 ${Math.max(0, (gapEnd - performance.now()) / 1000).toFixed(1)}秒`; requestAnimationFrame(tickGap); }
+function clearGap() { inGap = false; if (gapTimer) { clearTimeout(gapTimer); gapTimer = null; } $('#gapMsg').textContent = ''; }
 
 /* ---------- 画面を消さない ---------- */
 async function requestWake() {

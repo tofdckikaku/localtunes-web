@@ -1,7 +1,7 @@
 // LocalTunes 例会（検証版）— オフラインでも画面を開けるようにする
 // ページ本体はネット優先（更新がすぐ届く）、つながらないときは保存しておいたものを使う。
 // 曲（_audio/）と、Google など別のサイトへの通信には手を出さない。
-const SHELL = 'lt-shell-v6';
+const SHELL = 'lt-shell-v7';
 const FILES = ['./', 'index.html', 'flags.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
